@@ -1,16 +1,15 @@
 import { FastifyInstance } from 'fastify'
-import prisma from '../db/client'
-import { transcriptionQueue } from '../lib/queue'
+import { transcriptionQueue, redisConnection } from '../lib/queue'
 
 export default async function healthRoutes(app: FastifyInstance) {
   app.get('/health', async (_req, reply) => {
-    let dbStatus = 'ok'
+    let redisStatus = 'ok'
     let queueStatus = 'ok'
 
     try {
-      await prisma.$queryRaw`SELECT 1`
+      await redisConnection.ping()
     } catch {
-      dbStatus = 'error'
+      redisStatus = 'error'
     }
 
     try {
@@ -19,7 +18,7 @@ export default async function healthRoutes(app: FastifyInstance) {
       queueStatus = 'error'
     }
 
-    const status = dbStatus === 'ok' && queueStatus === 'ok' ? 'ok' : 'degraded'
-    return reply.status(status === 'ok' ? 200 : 503).send({ status, db: dbStatus, queue: queueStatus })
+    const status = redisStatus === 'ok' && queueStatus === 'ok' ? 'ok' : 'degraded'
+    return reply.status(status === 'ok' ? 200 : 503).send({ status, redis: redisStatus, queue: queueStatus })
   })
 }

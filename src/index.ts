@@ -3,11 +3,8 @@ import logger from './lib/logger'
 import webhookRoutes from './routes/webhook'
 import healthRoutes from './routes/health'
 import { startWorker } from './workers/transcription.worker'
-import prisma from './db/client'
 
-const app = Fastify({
-  logger: false, // using pino directly
-})
+const app = Fastify({ logger: false })
 
 // Store raw body for signature verification
 app.addContentTypeParser('application/json', { parseAs: 'buffer' }, (req, body, done) => {
@@ -19,15 +16,11 @@ app.addContentTypeParser('application/json', { parseAs: 'buffer' }, (req, body, 
   }
 })
 
-// Register routes
 app.register(webhookRoutes)
 app.register(healthRoutes)
 
 async function start() {
   try {
-    await prisma.$connect()
-    logger.info('database connected')
-
     startWorker()
 
     const port = parseInt(process.env.PORT || '3000')
