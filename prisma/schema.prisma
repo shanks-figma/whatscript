@@ -1,0 +1,64 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model InboundMessage {
+  id             String   @id @default(uuid())
+  waMessageId    String   @unique @map("wa_message_id")
+  waContactId    String   @map("wa_contact_id")
+  waPhoneNumber  String   @map("wa_phone_number")
+  messageType    String   @map("message_type")
+  mediaId        String?  @map("media_id")
+  mimeType       String?  @map("mime_type")
+  timestampUtc   DateTime @map("timestamp_utc")
+  status         String   @default("received")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  transcriptionJob TranscriptionJob?
+  outboundMessages OutboundMessage[]
+
+  @@map("inbound_messages")
+}
+
+model TranscriptionJob {
+  id                    String   @id @default(uuid())
+  inboundMessageId      String   @unique @map("inbound_message_id")
+  jobStatus             String   @default("pending") @map("job_status")
+  mediaDownloadStatus   String   @default("pending") @map("media_download_status")
+  transcriptionStatus   String   @default("pending") @map("transcription_status")
+  outboundStatus        String   @default("pending") @map("outbound_status")
+  transcriptText        String?  @map("transcript_text")
+  transcriptLanguage    String?  @map("transcript_language")
+  transcriptConfidence  Float?   @map("transcript_confidence")
+  providerLatencyMs     Int?     @map("provider_latency_ms")
+  totalLatencyMs        Int?     @map("total_latency_ms")
+  errorCode             String?  @map("error_code")
+  errorMessage          String?  @map("error_message")
+  createdAt             DateTime @default(now()) @map("created_at")
+  updatedAt             DateTime @updatedAt @map("updated_at")
+
+  inboundMessage InboundMessage @relation(fields: [inboundMessageId], references: [id])
+
+  @@map("transcription_jobs")
+}
+
+model OutboundMessage {
+  id                  String   @id @default(uuid())
+  inboundMessageId    String   @map("inbound_message_id")
+  waOutboundMessageId String?  @map("wa_outbound_message_id")
+  recipientPhone      String   @map("recipient_phone_number")
+  messageType         String   @default("text") @map("message_type")
+  messageBody         String   @map("message_body")
+  sendStatus          String   @default("pending") @map("send_status")
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  inboundMessage InboundMessage @relation(fields: [inboundMessageId], references: [id])
+
+  @@map("outbound_messages")
+}
