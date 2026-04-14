@@ -29,7 +29,7 @@ export default async function webhookRoutes(app: FastifyInstance) {
   // Inbound webhook events
   app.post(
     '/webhooks/whatsapp',
-    { config: { rawBody: true } },
+    { config: { rawBody: true } as any },
     async (req: FastifyRequest, reply: FastifyReply) => {
       const signature = req.headers['x-hub-signature-256'] as string
       if (signature && (req as any).rawBody) {
@@ -69,15 +69,19 @@ export default async function webhookRoutes(app: FastifyInstance) {
           return
         }
 
-        // Handle unsupported types
-        if (messageType !== 'audio') {
+        // Handle unsupported types — accept audio and audio documents
+        const isAudio = messageType === 'audio'
+        const isAudioDocument = messageType === 'document' &&
+          (msg.document?.mime_type ?? '').startsWith('audio/')
+        if (!isAudio && !isAudioDocument) {
           await sendTextMessage(phoneNumber, UNSUPPORTED_MSG)
           logger.info({ waMessageId, messageType }, 'unsupported message type')
           return
         }
 
-        const mediaId: string = msg.audio?.id
-        const mimeType: string = msg.audio?.mime_type ?? 'audio/ogg'
+        const mediaObj = isAudio ? msg.audio : msg.document
+        const mediaId: string = mediaObj?.id
+        const mimeType: string = mediaObj?.mime_type ?? 'audio/ogg'
 
         // Enqueue job — BullMQ deduplicates by jobId too
         await transcriptionQueue.add(
