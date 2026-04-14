@@ -7,8 +7,10 @@ import { transcribeAudio } from '../services/transcription'
 export interface TranscriptionJobData {
   waMessageId: string
   phoneNumber: string
-  mediaId: string
+  mediaId: string | null
   mimeType: string
+  /** Set for direct-upload jobs (no WhatsApp). Redis key holding base64 audio. */
+  audioKey?: string
 }
 
 const MESSAGES = {
@@ -23,24 +25,32 @@ async function setJobState(waMessageId: string, state: Record<string, string>) {
 }
 
 async function processJob(job: Job<TranscriptionJobData>) {
-  const { waMessageId, phoneNumber, mediaId, mimeType } = job.data
+  const { waMessageId, phoneNumber, mediaId, mimeType, audioKey } = job.data
   const startTime = Date.now()
 
   logger.info({ waMessageId, phoneNumber }, 'transcription job started')
   await setJobState(waMessageId, { status: 'processing', startedAt: new Date().toISOString() })
 
-  // 1. Download media
+  // 1. Obtain media buffer — either from a direct upload (audioKey) or WhatsApp
   let mediaBuffer: Buffer
   try {
-    const { url } = await getMediaUrl(mediaId)
-    logger.info({ waMessageId, mediaId }, 'media metadata fetched')
-
-    mediaBuffer = await downloadMedia(url)
-    logger.info({ waMessageId, mediaId }, 'media downloaded')
+    if (audioKey) {
+      // Direct-upload path: audio was stored in Redis as base64
+      const b64 = await redisConnection.get(audioKey)
+      if (!b64) throw new Error('Audio data expired or missing in Redis')
+      mediaBuffer = Buffer.from(b64, 'base64')
+      await redisConnection.del(audioKey) // clean up
+      logger.info({ waMessageId, audioKey }, 'media loaded from redis (direct upload)')
+    } else {
+      const { url } = await getMediaUrl(mediaId!)
+      logger.info({ waMessageId, mediaId }, 'media metadata fetched')
+      mediaBuffer = await downloadMedia(url)
+      logger.info({ waMessageId, mediaId }, 'media downloaded')
+    }
   } catch (err: any) {
     logger.error({ waMessageId, err: err.message }, 'media download failed')
     await setJobState(waMessageId, { status: 'failed', errorCode: 'MEDIA_DOWNLOAD_FAILED', errorMessage: err.message })
-    await sendTextMessage(phoneNumber, MESSAGES.failure)
+    if (phoneNumber !== 'direct') await sendTextMessage(phoneNumber, MESSAGES.failure)
     return
   }
 
@@ -59,14 +69,24 @@ async function processJob(job: Job<TranscriptionJobData>) {
   } catch (err: any) {
     logger.error({ waMessageId, err: err.message }, 'transcription failed')
     await setJobState(waMessageId, { status: 'failed', errorCode: 'TRANSCRIPTION_FAILED', errorMessage: err.message })
-    await sendTextMessage(phoneNumber, MESSAGES.tempIssue)
+    if (phoneNumber !== 'direct') await sendTextMessage(phoneNumber, MESSAGES.tempIssue)
     return
   }
 
-  // 3. Send reply
+  // 3. Send reply (skip for direct-upload jobs — result is stored in Redis)
+  const totalLatencyMs = Date.now() - startTime
+  if (phoneNumber === 'direct') {
+    await setJobState(waMessageId, {
+      status: 'completed',
+      transcriptText,
+      totalLatencyMs: String(totalLatencyMs),
+    })
+    logger.info({ waMessageId, totalLatencyMs }, 'direct job complete — result stored in redis')
+    return
+  }
+
   try {
     const outboundId = await sendTextMessage(phoneNumber, MESSAGES.success(transcriptText))
-    const totalLatencyMs = Date.now() - startTime
     await setJobState(waMessageId, {
       status: 'completed',
       outboundMessageId: outboundId,
