@@ -20,6 +20,35 @@ export async function downloadMedia(mediaUrl: string): Promise<Buffer> {
   return Buffer.from(res.data)
 }
 
+export async function markAsRead(messageId: string): Promise<void> {
+  try {
+    await axios.post(
+      `${WA_API_URL}/${PHONE_NUMBER_ID}/messages`,
+      { messaging_product: 'whatsapp', status: 'read', message_id: messageId },
+      { headers: { Authorization: `Bearer ${ACCESS_TOKEN}`, 'Content-Type': 'application/json' } }
+    )
+  } catch (err: any) {
+    logger.warn({ err: err.message }, 'failed to mark message as read')
+  }
+}
+
+export async function sendReaction(to: string, messageId: string, emoji: string): Promise<void> {
+  try {
+    await axios.post(
+      `${WA_API_URL}/${PHONE_NUMBER_ID}/messages`,
+      {
+        messaging_product: 'whatsapp',
+        to,
+        type: 'reaction',
+        reaction: { message_id: messageId, emoji },
+      },
+      { headers: { Authorization: `Bearer ${ACCESS_TOKEN}`, 'Content-Type': 'application/json' } }
+    )
+  } catch (err: any) {
+    logger.warn({ err: err.message }, 'failed to send reaction')
+  }
+}
+
 export async function sendTextMessage(to: string, text: string): Promise<string> {
   // Split messages longer than 4096 chars
   const chunks = chunkText(text, 4000)

@@ -1,7 +1,7 @@
 import { Worker, Job } from 'bullmq'
 import { redisConnection } from '../lib/queue'
 import logger from '../lib/logger'
-import { getMediaUrl, downloadMedia, sendTextMessage } from '../services/whatsapp'
+import { getMediaUrl, downloadMedia, sendTextMessage, markAsRead, sendReaction } from '../services/whatsapp'
 import { transcribeAudio } from '../services/transcription'
 
 export interface TranscriptionJobData {
@@ -30,6 +30,12 @@ async function processJob(job: Job<TranscriptionJobData>) {
 
   logger.info({ waMessageId, phoneNumber }, 'transcription job started')
   await setJobState(waMessageId, { status: 'processing', startedAt: new Date().toISOString() })
+
+  // Show read receipt + ⏳ reaction so user knows we're working on it
+  if (phoneNumber !== 'direct') {
+    await markAsRead(waMessageId)
+    await sendReaction(phoneNumber, waMessageId, '⏳')
+  }
 
   // 1. Obtain media buffer — either from a direct upload (audioKey) or WhatsApp
   let mediaBuffer: Buffer
@@ -92,6 +98,7 @@ async function processJob(job: Job<TranscriptionJobData>) {
       outboundMessageId: outboundId,
       totalLatencyMs: String(totalLatencyMs),
     })
+    await sendReaction(phoneNumber, waMessageId, '✅')
     logger.info({ waMessageId, totalLatencyMs }, 'job complete')
   } catch (err: any) {
     logger.error({ waMessageId, err: err.message }, 'outbound send failed')
