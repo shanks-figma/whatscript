@@ -1,10 +1,9 @@
 import { FastifyInstance } from 'fastify'
-import { transcriptionQueue, redisConnection } from '../lib/queue'
+import { redisConnection } from '../lib/queue'
 
 export default async function healthRoutes(app: FastifyInstance) {
   app.get('/health', async (_req, reply) => {
     let redisStatus = 'ok'
-    let queueStatus = 'ok'
 
     try {
       await redisConnection.ping()
@@ -12,13 +11,7 @@ export default async function healthRoutes(app: FastifyInstance) {
       redisStatus = 'error'
     }
 
-    try {
-      await transcriptionQueue.getJobCounts()
-    } catch {
-      queueStatus = 'error'
-    }
-
-    const status = redisStatus === 'ok' && queueStatus === 'ok' ? 'ok' : 'degraded'
-    return reply.status(status === 'ok' ? 200 : 503).send({ status, redis: redisStatus, queue: queueStatus })
+    const status = redisStatus === 'ok' ? 'ok' : 'degraded'
+    return reply.status(status === 'ok' ? 200 : 503).send({ status, redis: redisStatus })
   })
 }

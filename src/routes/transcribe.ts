@@ -1,14 +1,14 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify'
 import { v4 as uuidv4 } from 'uuid'
 import { transcribeAudio } from '../services/transcription'
-import { transcriptionQueue, redisConnection } from '../lib/queue'
+import { redisConnection } from '../lib/queue'
+import { processTranscription } from '../workers/transcription.worker'
 import logger from '../lib/logger'
 
 export default async function transcribeRoutes(app: FastifyInstance) {
   /**
    * POST /transcribe
    * Upload an audio file and get back the transcript synchronously.
-   * Form field: audio (file)
    */
   app.post('/transcribe', async (req: FastifyRequest, reply: FastifyReply) => {
     const data = await req.file()
@@ -20,9 +20,7 @@ export default async function transcribeRoutes(app: FastifyInstance) {
     const messageId = uuidv4()
 
     const chunks: Buffer[] = []
-    for await (const chunk of data.file) {
-      chunks.push(chunk)
-    }
+    for await (const chunk of data.file) chunks.push(chunk)
     const audioBuffer = Buffer.concat(chunks)
 
     if (audioBuffer.length === 0) {
@@ -49,8 +47,7 @@ export default async function transcribeRoutes(app: FastifyInstance) {
 
   /**
    * POST /transcribe/async
-   * Upload an audio file, enqueue it, and get back a jobId.
-   * Poll GET /results/:jobId for the status.
+   * Upload an audio file, process in background, poll GET /results/:jobId.
    */
   app.post('/transcribe/async', async (req: FastifyRequest, reply: FastifyReply) => {
     const data = await req.file()
@@ -62,26 +59,23 @@ export default async function transcribeRoutes(app: FastifyInstance) {
     const jobId = uuidv4()
 
     const chunks: Buffer[] = []
-    for await (const chunk of data.file) {
-      chunks.push(chunk)
-    }
+    for await (const chunk of data.file) chunks.push(chunk)
     const audioBuffer = Buffer.concat(chunks)
 
     if (audioBuffer.length === 0) {
       return reply.status(400).send({ error: 'Uploaded file is empty.' })
     }
 
-    // Store audio in Redis temporarily (24h TTL) so the worker can pick it up
+    // Store audio in Redis temporarily so the background process can read it
     const audioKey = `audio:${jobId}`
     await redisConnection.set(audioKey, audioBuffer.toString('base64'), 'EX', 86400)
 
-    await transcriptionQueue.add(
-      'process',
-      { waMessageId: jobId, phoneNumber: 'direct', mediaId: null, mimeType, audioKey },
-      { jobId }
+    // Fire and forget
+    processTranscription({ waMessageId: jobId, phoneNumber: 'direct', mediaId: null, mimeType, audioKey }).catch((err) =>
+      logger.error({ jobId, err: err.message }, 'async transcription error')
     )
 
-    logger.info({ jobId, bytes: audioBuffer.length }, 'async transcription job enqueued')
+    logger.info({ jobId, bytes: audioBuffer.length }, 'async transcription started')
     return reply.status(202).send({ jobId, statusUrl: `/results/${jobId}` })
   })
 

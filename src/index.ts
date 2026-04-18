@@ -5,7 +5,6 @@ import logger from './lib/logger'
 import webhookRoutes from './routes/webhook'
 import healthRoutes from './routes/health'
 import transcribeRoutes from './routes/transcribe'
-import { startWorker } from './workers/transcription.worker'
 
 const app = Fastify({ logger: false })
 
@@ -28,8 +27,6 @@ app.register(transcribeRoutes)
 
 async function start() {
   try {
-    startWorker()
-
     const port = parseInt(process.env.PORT || '3000')
     await app.listen({ port, host: '0.0.0.0' })
     logger.info({ port }, 'server started')

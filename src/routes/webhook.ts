@@ -1,8 +1,9 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify'
 import crypto from 'crypto'
-import { transcriptionQueue, redisConnection } from '../lib/queue'
+import { redisConnection } from '../lib/queue'
 import logger from '../lib/logger'
 import { sendTextMessage } from '../services/whatsapp'
+import { processTranscription } from '../workers/transcription.worker'
 
 const VERIFY_TOKEN = process.env.WHATSAPP_VERIFY_TOKEN!
 const APP_SECRET = process.env.WHATSAPP_APP_SECRET!
@@ -61,7 +62,7 @@ export default async function webhookRoutes(app: FastifyInstance) {
 
         logger.info({ waMessageId, phoneNumber, messageType }, 'inbound parsed')
 
-        // Idempotency check via Redis (NX = only set if not exists, EX = expire after 24h)
+        // Idempotency check via Redis
         const idempotencyKey = `msg:${waMessageId}`
         const isNew = await redisConnection.set(idempotencyKey, '1', 'EX', 86400, 'NX')
         if (!isNew) {
@@ -69,7 +70,7 @@ export default async function webhookRoutes(app: FastifyInstance) {
           return
         }
 
-        // Handle unsupported types — accept audio and audio documents
+        // Handle unsupported types
         const isAudio = messageType === 'audio'
         const isAudioDocument = messageType === 'document' &&
           (msg.document?.mime_type ?? '').startsWith('audio/')
@@ -83,14 +84,12 @@ export default async function webhookRoutes(app: FastifyInstance) {
         const mediaId: string = mediaObj?.id
         const mimeType: string = mediaObj?.mime_type ?? 'audio/ogg'
 
-        // Enqueue job — BullMQ deduplicates by jobId too
-        await transcriptionQueue.add(
-          'process',
-          { waMessageId, phoneNumber, mediaId, mimeType },
-          { jobId: waMessageId }
+        // Fire and forget — process in background without blocking the response
+        processTranscription({ waMessageId, phoneNumber, mediaId, mimeType }).catch((err) =>
+          logger.error({ waMessageId, err: err.message }, 'unhandled transcription error')
         )
 
-        logger.info({ waMessageId }, 'job enqueued')
+        logger.info({ waMessageId }, 'transcription started in background')
       } catch (err: any) {
         logger.error({ err: err.message }, 'error handling webhook')
       }
