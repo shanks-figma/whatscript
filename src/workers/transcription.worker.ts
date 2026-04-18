@@ -115,6 +115,9 @@ export function startWorker() {
   const worker = new Worker<TranscriptionJobData>('transcription', processJob, {
     connection: bullmqConnection,
     concurrency: 5,
+    // Poll every 10s instead of default ~100ms to stay within Upstash free tier limits
+    stalledInterval: 30000,
+    drainDelay: 10,
   })
 
   worker.on('completed', (job) => logger.info({ jobId: job.id }, 'worker job completed'))
