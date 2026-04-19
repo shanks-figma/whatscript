@@ -62,12 +62,16 @@ export default async function webhookRoutes(app: FastifyInstance) {
 
         logger.info({ waMessageId, phoneNumber, messageType }, 'inbound parsed')
 
-        // Idempotency check via Redis
-        const idempotencyKey = `msg:${waMessageId}`
-        const isNew = await redisConnection.set(idempotencyKey, '1', 'EX', 86400, 'NX')
-        if (!isNew) {
-          logger.info({ waMessageId }, 'duplicate message ignored')
-          return
+        // Idempotency check via Redis (non-blocking — if Redis is down, process anyway)
+        try {
+          const idempotencyKey = `msg:${waMessageId}`
+          const isNew = await redisConnection.set(idempotencyKey, '1', 'EX', 86400, 'NX')
+          if (!isNew) {
+            logger.info({ waMessageId }, 'duplicate message ignored')
+            return
+          }
+        } catch (redisErr: any) {
+          logger.warn({ waMessageId, err: redisErr.message }, 'idempotency check skipped — redis unavailable')
         }
 
         // Handle unsupported types

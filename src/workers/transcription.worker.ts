@@ -19,8 +19,12 @@ const MESSAGES = {
 }
 
 async function setJobState(waMessageId: string, state: Record<string, string>) {
-  await redisConnection.hset(`job:${waMessageId}`, state)
-  await redisConnection.expire(`job:${waMessageId}`, 86400) // 24h TTL
+  try {
+    await redisConnection.hset(`job:${waMessageId}`, state)
+    await redisConnection.expire(`job:${waMessageId}`, 86400)
+  } catch (err: any) {
+    logger.warn({ waMessageId, err: err.message }, 'job state update skipped — redis unavailable')
+  }
 }
 
 export async function processTranscription(data: TranscriptionJobData): Promise<void> {
