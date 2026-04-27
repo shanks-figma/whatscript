@@ -1,6 +1,6 @@
 import { redisConnection } from '../lib/queue'
 import logger from '../lib/logger'
-import { getMediaUrl, downloadMedia, sendTextMessage, markAsRead, sendReaction } from '../services/whatsapp'
+import { getMediaUrl, downloadMedia, sendTextMessage, sendTranscript, markAsRead, sendReaction } from '../services/whatsapp'
 import { transcribeAudio } from '../services/transcription'
 
 export interface TranscriptionJobData {
@@ -88,7 +88,7 @@ export async function processTranscription(data: TranscriptionJobData): Promise<
   }
 
   try {
-    const outboundId = await sendTextMessage(phoneNumber, MESSAGES.success(transcriptText))
+    const outboundId = await sendTranscript(phoneNumber, transcriptText)
     await sendReaction(phoneNumber, waMessageId, '✅')
     await setJobState(waMessageId, { status: 'completed', outboundMessageId: outboundId, totalLatencyMs: String(totalLatencyMs) })
     logger.info({ waMessageId, totalLatencyMs }, 'job complete')
