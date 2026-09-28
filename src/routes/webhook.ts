@@ -3,7 +3,7 @@ import crypto from 'crypto'
 import { redisConnection } from '../lib/queue'
 import logger from '../lib/logger'
 import { sendTextMessage } from '../services/whatsapp'
-import { processTranscription } from '../workers/transcription.worker'
+import { processSummaryRequest, processTranscription } from '../workers/transcription.worker'
 
 const VERIFY_TOKEN = process.env.WHATSAPP_VERIFY_TOKEN!
 const APP_SECRET = process.env.WHATSAPP_APP_SECRET!
@@ -72,6 +72,19 @@ export default async function webhookRoutes(app: FastifyInstance) {
           }
         } catch (redisErr: any) {
           logger.warn({ waMessageId, err: redisErr.message }, 'idempotency check skipped — redis unavailable')
+        }
+
+        // Reply-button callbacks arrive as interactive messages. The payload contains
+        // the session ID, while the sender number authorizes access to that session.
+        if (messageType === 'interactive' && msg.interactive?.type === 'button_reply') {
+          const buttonId: string | undefined = msg.interactive.button_reply?.id
+          if (buttonId?.startsWith('summary:')) {
+            const sessionId = buttonId.slice('summary:'.length)
+            processSummaryRequest(phoneNumber, sessionId, waMessageId).catch((err) =>
+              logger.error({ waMessageId, phoneNumber, sessionId, err: err.message }, 'unhandled summary error')
+            )
+            return
+          }
         }
 
         // Handle unsupported types

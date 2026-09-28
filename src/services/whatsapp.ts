@@ -1,6 +1,8 @@
 import axios from 'axios'
 import FormData from 'form-data'
+import { Document, Packer, Paragraph, TextRun } from 'docx'
 import logger from '../lib/logger'
+import type { MeetingNotes } from './notes'
 
 const WA_API_URL = 'https://graph.facebook.com/v19.0'
 const ACCESS_TOKEN = process.env.WHATSAPP_ACCESS_TOKEN!
@@ -53,14 +55,50 @@ export async function sendReaction(to: string, messageId: string, emoji: string)
   }
 }
 
-/** Upload a text file to WhatsApp media and return the media ID */
-async function uploadTextDocument(content: string, filename: string): Promise<string> {
+/** Build a .docx Buffer from transcript text, rendering *Speaker N:* labels as bold */
+async function buildDocxBuffer(content: string): Promise<Buffer> {
+  const paragraphs: Paragraph[] = []
+
+  for (const block of content.split('\n\n')) {
+    const trimmed = block.trim()
+    if (!trimmed) continue
+
+    // Match *Speaker N:* prefix produced by formatDiarizedTranscript
+    const match = trimmed.match(/^\*(.+?):\*\s+([\s\S]*)$/)
+    if (match) {
+      paragraphs.push(
+        new Paragraph({
+          children: [
+            new TextRun({ text: match[1] + ': ', bold: true }),
+            new TextRun(match[2]),
+          ],
+          spacing: { after: 160 },
+        })
+      )
+    } else {
+      paragraphs.push(
+        new Paragraph({
+          children: [new TextRun(trimmed)],
+          spacing: { after: 160 },
+        })
+      )
+    }
+  }
+
+  const doc = new Document({ sections: [{ children: paragraphs }] })
+  return Packer.toBuffer(doc)
+}
+
+/** Upload a .docx file to WhatsApp media and return the media ID */
+async function uploadDocxDocument(content: string, filename: string): Promise<string> {
+  const docxBuffer = await buildDocxBuffer(content)
+
   const form = new FormData()
   form.append('messaging_product', 'whatsapp')
   form.append('type', 'document')
-  form.append('file', Buffer.from(content, 'utf-8'), {
+  form.append('file', docxBuffer, {
     filename,
-    contentType: 'text/plain',
+    contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   })
 
   const res = await axios.post(`${WA_API_URL}/${PHONE_NUMBER_ID}/media`, form, {
@@ -92,10 +130,10 @@ export async function sendTranscript(to: string, transcript: string): Promise<st
     return sendTextMessage(to, `Here's your transcript:\n\n${transcript}`)
   }
 
-  // Long transcript — upload as .txt document
+  // Long transcript — upload as .docx document
   try {
-    const filename = `transcript-${Date.now()}.txt`
-    const mediaId = await uploadTextDocument(transcript, filename)
+    const filename = `transcript-${Date.now()}.docx`
+    const mediaId = await uploadDocxDocument(transcript, filename)
     return sendDocumentMessage(to, mediaId, filename, '📄 Your transcript')
   } catch (err: any) {
     logger.warn({ err: err.message }, 'document upload failed, falling back to chunked text')
@@ -107,6 +145,47 @@ export async function sendTranscript(to: string, transcript: string): Promise<st
     }
     return lastId
   }
+}
+
+export async function sendSummaryPrompt(to: string, sessionId: string): Promise<string> {
+  const res = await axios.post(
+    `${WA_API_URL}/${PHONE_NUMBER_ID}/messages`,
+    {
+      messaging_product: 'whatsapp',
+      to,
+      type: 'interactive',
+      interactive: {
+        type: 'button',
+        body: { text: 'Want AI meeting notes with key points, action items, and decisions?' },
+        action: {
+          buttons: [
+            {
+              type: 'reply',
+              reply: { id: `summary:${sessionId}`, title: 'Create AI summary' },
+            },
+          ],
+        },
+      },
+    },
+    { headers: { Authorization: `Bearer ${ACCESS_TOKEN}`, 'Content-Type': 'application/json' } }
+  )
+  const messageId = res.data.messages?.[0]?.id ?? ''
+  logger.info({ to, messageId, sessionId }, 'summary prompt sent')
+  return messageId
+}
+
+export function formatMeetingNotes(notes: MeetingNotes): string {
+  const sections = [
+    ['AI Meeting Summary', notes.summary],
+    ['Key points', notes.keyPoints.map((item) => `• ${item}`).join('\n')],
+    ['Action items', notes.actionItems.map((item) => `• ${item}`).join('\n')],
+    ['Decisions', notes.decisions.map((item) => `• ${item}`).join('\n')],
+  ]
+
+  return sections
+    .filter(([, content]) => content)
+    .map(([title, content]) => `*${title}*\n${content}`)
+    .join('\n\n')
 }
 
 export async function sendTextMessage(to: string, text: string): Promise<string> {

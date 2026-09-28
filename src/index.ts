@@ -1,15 +1,22 @@
 import 'dotenv/config'
+import path from 'path'
 import Fastify from 'fastify'
 import multipart from '@fastify/multipart'
+import staticPlugin from '@fastify/static'
 import logger from './lib/logger'
 import webhookRoutes from './routes/webhook'
 import healthRoutes from './routes/health'
 import transcribeRoutes from './routes/transcribe'
+import sessionsRoutes from './routes/sessions'
 
 const app = Fastify({ logger: false })
 
 // Multipart support for direct audio uploads (no WhatsApp required)
-app.register(multipart, { limits: { fileSize: 25 * 1024 * 1024 } }) // 25 MB max
+app.register(multipart, { limits: { fileSize: Infinity } })
+
+// Serve the React frontend — wildcard:false so API routes take priority
+const frontendDist = path.join(__dirname, '..', 'frontend', 'dist')
+app.register(staticPlugin, { root: frontendDist, prefix: '/', wildcard: false })
 
 // Store raw body for signature verification
 app.addContentTypeParser('application/json', { parseAs: 'buffer' }, (req, body, done) => {
@@ -24,6 +31,12 @@ app.addContentTypeParser('application/json', { parseAs: 'buffer' }, (req, body, 
 app.register(webhookRoutes)
 app.register(healthRoutes)
 app.register(transcribeRoutes)
+app.register(sessionsRoutes)
+
+// SPA fallback — serve index.html for any unmatched route
+app.setNotFoundHandler(async (_req, reply) => {
+  return reply.sendFile('index.html')
+})
 
 async function start() {
   try {

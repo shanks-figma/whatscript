@@ -1,6 +1,8 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify'
 import { v4 as uuidv4 } from 'uuid'
 import { transcribeAudio } from '../services/transcription'
+import { generateMeetingNotes } from '../services/notes'
+import { createSession } from '../services/sessionStore'
 import { redisConnection } from '../lib/queue'
 import { processTranscription } from '../workers/transcription.worker'
 import logger from '../lib/logger'
@@ -18,6 +20,7 @@ export default async function transcribeRoutes(app: FastifyInstance) {
 
     const mimeType = data.mimetype || 'audio/ogg'
     const messageId = uuidv4()
+    const language = (req.query as any).language as string | undefined
 
     const chunks: Buffer[] = []
     for await (const chunk of data.file) chunks.push(chunk)
@@ -27,17 +30,38 @@ export default async function transcribeRoutes(app: FastifyInstance) {
       return reply.status(400).send({ error: 'Uploaded file is empty.' })
     }
 
-    logger.info({ messageId, mimeType, bytes: audioBuffer.length }, 'direct transcription request received')
+    logger.info({ messageId, mimeType, bytes: audioBuffer.length, language }, 'direct transcription request received')
 
     try {
-      const result = await transcribeAudio(audioBuffer, mimeType, messageId)
+      const result = await transcribeAudio(audioBuffer, mimeType, messageId, language)
       logger.info({ messageId, durationMs: result.durationMs }, 'direct transcription completed')
+
+      const notes = await generateMeetingNotes(result.transcriptText)
+
+      // Persist session to disk (non-fatal if it fails)
+      let sessionId: string | undefined
+      try {
+        const session = createSession({
+          filename: data.filename ?? 'recording',
+          mimeType,
+          audioBuffer,
+          transcript: result.transcriptText,
+          notes,
+          durationMs: result.durationMs,
+        })
+        sessionId = session.id
+      } catch (err: any) {
+        logger.warn({ err: err.message }, 'session save failed')
+      }
+
       return reply.send({
         messageId,
+        sessionId,
         transcriptText: result.transcriptText,
         language: result.language,
         confidence: result.confidence,
         durationMs: result.durationMs,
+        notes,
       })
     } catch (err: any) {
       logger.error({ messageId, err: err.message }, 'direct transcription failed')
